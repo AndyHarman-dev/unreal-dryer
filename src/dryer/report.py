@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
+import time
 from pathlib import Path
 
 from dryer.model import Duplicate
@@ -68,7 +72,33 @@ def metrics_path(root: Path) -> Path:
 
 
 def write_metrics(candidates: list[Duplicate], root: Path) -> Path:
+    """Write beside the target and rename over it, so a reader never sees half a file.
+
+    dryer does not need crapper on a git tree, so this is not crapper's helper.
+    """
+
     path = metrics_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_edn(candidates), encoding="utf-8")
+    fd, temporary = tempfile.mkstemp(prefix=".dry.edn.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(render_edn(candidates))
+        _replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
     return path
+
+
+def _replace(source: str, target: Path, tries: int = 50) -> None:
+    """On Windows a reader holding the file open blocks the rename for a moment."""
+
+    for attempt in range(tries):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.1)
