@@ -5,6 +5,12 @@ type constructed by `new`. Local names, field names, type names in argument
 position, and literals become generic markers. Two functions that call the
 same operations in the same shape therefore share a fingerprint set even when
 their locals differ.
+
+C++ callees: `Cast<T>(X)` and `Obj->Spawn<T>()` keep the template's name and
+compare the type arguments by shape; `FMath::Max(A, B)` keeps the last name
+of the path, as Java keeps `max` in `Math.max`. A language can pass a
+`dialect` whose `leaf(node, pending)` decides a node before these rules do
+(see `dryer.cpp`).
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ _IDENTIFIERS = {
     "shorthand_property_identifier_pattern",
     "package_identifier",
     "simple_identifier",
+    "namespace_identifier",
 }
 
 _LITERALS = {
@@ -68,6 +75,7 @@ _LITERALS = {
     "multi_line_string_literal",
     "nil_literal",
     "real_literal",
+    "number_literal",
 }
 
 _OPERATORS = {
@@ -119,6 +127,7 @@ _OPERATORS = {
     "?",
     "...",
     "..<",
+    "<=>",
 }
 
 _CALLS = {
@@ -149,17 +158,23 @@ _SCOPED = {
     "scoped_type_identifier",
 }
 
+# C++ template callees keep the template's name; the arguments are structural.
+_TEMPLATE_CALLEES = {"template_function", "template_method"}
+_QUALIFIED = "qualified_identifier"
+
 _ARG_LISTS = {"argument_list", "arguments", "call_suffix"}
 _TYPE_ARGS = {"type_arguments", "type_parameters"}
 
 _DATA: bytes = b""
+_DIALECT = None
 
 
-def normalize(node, data: bytes):
+def normalize(node, data: bytes, dialect=None):
     """Normalized tree for `node`, or None when the node is only punctuation."""
 
-    global _DATA
+    global _DATA, _DIALECT
     _DATA = data
+    _DIALECT = dialect
     return _normalize(node)
 
 
@@ -219,6 +234,10 @@ def _try_leaf(node, mode: str, head: bool):
         return _callee_leaf(node)
     if mode == "path":
         return _PENDING
+    if _DIALECT is not None:
+        decided = _DIALECT.leaf(node, _PENDING)
+        if decided is not _PENDING:
+            return decided
     if node.type in _SKIP:
         return None
     if node.type in _OPERATORS:
@@ -289,11 +308,20 @@ def _path_jobs(node):
     return jobs
 
 
+def _qualified_jobs(node):
+    """`A::B::Name`: the scope is a generic name; the last name is the callee."""
+
+    named = list(node.named_children)
+    return [(named[-1], "callee", False)] if named else []
+
+
 def _callee_jobs(node):
     if node.type in _ATTRIBUTES:
         return _attr_jobs(node, True)
-    if node.type in _SCOPED or node.type == "generic_type":
+    if node.type in _SCOPED or node.type == "generic_type" or node.type in _TEMPLATE_CALLEES:
         return _path_jobs(node)
+    if node.type == _QUALIFIED:
+        return _qualified_jobs(node)
     return [(node, "norm", True)]
 
 
@@ -376,11 +404,21 @@ def _assemble_path(node, cache):
     return parts
 
 
+def _assemble_qualified(node, cache):
+    named = list(node.named_children)
+    if not named:
+        return [K(node.type)]
+    scope = [K("symbol")] if len(named) > 1 else []
+    return [K(node.type), *scope, cache[(id(named[-1]), "callee", False)]]
+
+
 def _callee_value(node, cache):
     if node.type in _ATTRIBUTES:
         return _assemble_attr(node, True, cache)
-    if node.type in _SCOPED or node.type == "generic_type":
+    if node.type in _SCOPED or node.type == "generic_type" or node.type in _TEMPLATE_CALLEES:
         return _assemble_path(node, cache)
+    if node.type == _QUALIFIED:
+        return _assemble_qualified(node, cache)
     return cache[(id(node), "norm", True)]
 
 

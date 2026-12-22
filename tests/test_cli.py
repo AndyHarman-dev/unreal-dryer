@@ -358,3 +358,12 @@ def test_a_second_report_replaces_the_snapshot(tmp_path, capsys):
     assert run(args) == 0
     assert run(args) == 0
     assert (tmp_path / ".metrics" / "dry.edn").read_text(encoding="utf-8") == "{:candidates []}\n"
+
+
+def test_jobs_and_include_tests_are_read():
+    from dryer.cli import parse_args
+
+    options = parse_args(["--jobs", "0", "--include-tests"])
+    assert options.jobs == 1 and options.include_tests
+    assert parse_args(["--jobs", "3"]).jobs == 3
+    assert parse_args(["--jobs", "x"]).exit_code == 1

@@ -5,10 +5,13 @@ languages compare the functions and methods crapper scores: bodies, not
 signatures alone, and not callbacks nested inside another function. Rust
 functions inside `mod tests` are test code and are skipped. Swift also
 compares computed properties, a closure bound at file scope, and deinit.
+C++ compares the function definitions crapper's C++ reader finds, with the
+Unreal rules in `dryer.cpp`.
 """
 
 from __future__ import annotations
 
+from dryer import cpp
 from dryer.astnorm import normalize
 from dryer.clojure_read import is_candidate_form, max_line, normalize as normalize_clj
 from dryer.clojure_read import read_source
@@ -209,6 +212,30 @@ def _tree_entries(language: str, source: str, path: str, file: str) -> list[Entr
     return entries
 
 
+def _cpp_entries(source: str, path: str, file: str) -> tuple[list[Entry], str | None]:
+    found, warning = cpp.definitions(source, path)
+    entries = []
+    for definition in found:
+        dialect = cpp.Dialect(definition.data, unreal=definition.profile == "unreal")
+        # The body only: a C++ signature (template return type, qualified name)
+        # would make a one-line getter look as large as real logic.
+        body = definition.node.child_by_field_name("body")
+        normalized = normalize(body, definition.data, dialect)
+        if normalized is None:
+            continue
+        entries.append(
+            Entry(
+                language="cpp",
+                file=file,
+                start_line=definition.function.start_line,
+                end_line=definition.function.end_line,
+                nodes=node_count(normalized),
+                fingerprints=fingerprints(normalized),
+            )
+        )
+    return entries, warning
+
+
 def _clojure_entries(source: str, file: str) -> tuple[list[Entry], str | None]:
     forms, warning = read_source(source)
     entries = []
@@ -232,6 +259,8 @@ def _clojure_entries(source: str, file: str) -> tuple[list[Entry], str | None]:
 def entries_in_source(language: str, source: str, path: str, file: str) -> tuple[list[Entry], str | None]:
     if language == "clojure":
         return _clojure_entries(source, file)
+    if language == "cpp":
+        return _cpp_entries(source, path, file)
     if language not in _PICKERS:
         return [], None
     return _tree_entries(language, source, path, file), None

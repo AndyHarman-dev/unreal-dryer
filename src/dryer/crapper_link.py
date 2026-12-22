@@ -1,6 +1,7 @@
 """Import crapper from the environment or the sibling checkout.
 
-dryer uses crapper's VCS detection and, later, its C++ front end.
+dryer uses crapper's VCS detection, its C++ reader, the Unreal layout rules
+and the shared `.ubmode/unreal.toml` loader.
 """
 
 from __future__ import annotations
@@ -43,8 +44,11 @@ def ensure_crapper():
     import crapper.coverage
     import crapper.discover
     import crapper.languages
+    import crapper.languages.cpp
     import crapper.languages.treesitter
     import crapper.runners
+    import crapper.ubconfig
+    import crapper.unreal
     import crapper.vcs
 
     return crapper
