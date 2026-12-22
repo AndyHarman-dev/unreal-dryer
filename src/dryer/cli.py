@@ -50,6 +50,10 @@ Options:
   --changed                     Compare added and modified source files from
                                 git status, or Perforce in a p4 workspace.
   --include-tests               Compare test files and test directories too.
+  --members                     C++: also compare the UPROPERTY bundles of
+                                UCLASS/USTRUCT bodies, as their own kind of
+                                candidate. Finds copy-pasted config bundles
+                                that should be one shared USTRUCT.
   --jobs N                      Read files in N processes, default: one per
                                 CPU. 1 reads them in this process.
   --threshold N                 Minimum similarity score, default 0.82.
@@ -107,6 +111,7 @@ class Options:
     format: str = "text"
     changed: bool = False
     include_tests: bool = False
+    members: bool = False
     jobs: int = field(default_factory=lambda: os.cpu_count() or 1)
 
 
@@ -156,6 +161,7 @@ _SWITCHES = {
     "--text": ("format", "text"),
     "--changed": ("changed", True),
     "--include-tests": ("include_tests", True),
+    "--members": ("members", True),
 }
 
 
@@ -390,7 +396,9 @@ def run(argv: list[str] | None = None) -> int:
         print(config_error, file=sys.stderr)
         return 1
 
-    entries, warnings = scan_files(files, root, options.min_lines, options.min_nodes, options.jobs)
+    entries, warnings = scan_files(
+        files, root, options.min_lines, options.min_nodes, options.jobs, options.members
+    )
     for warning in warnings:
         print(f"dryer: {warning}", file=sys.stderr)
     candidates = find_duplicates(entries, options.threshold)

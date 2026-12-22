@@ -66,6 +66,7 @@ The first run creates `.venv` and installs the tool. From a project root it walk
 ./dryer --threshold 0.9 src
 ./dryer --edn --min-lines 3 src
 ./dryer --include-tests Source   # test files too
+./dryer --members Source          # also UPROPERTY bundles (see below)
 ```
 
 ```text
@@ -76,6 +77,7 @@ The first run creates `.venv` and installs the tool. From a project root it walk
 --edn            Same as --format edn
 --text           Same as --format text
 --include-tests  Compare test files and test directories too
+--members        Compare UPROPERTY bundles too, as their own kind
 --jobs N         Read files in N processes, default one per CPU
 ```
 
@@ -129,7 +131,9 @@ C++ is read the way crapper reads it: Unreal macros are rewritten so the file pa
 ignore_functions = ["RegisterConsoleCommands"]
 ```
 
-Other macros, such as `DOREPLIFETIME` and `GET_MEMBER_NAME_CHECKED`, compare as calls. Test files (`*.spec.cpp`, `*Test.cpp`, `*Tests.cpp`, `Test/` and `Tests/` directories, `*Tests` modules) and the `Intermediate`, `Binaries`, `Saved`, `DerivedDataCache` and `ThirdParty` directories are skipped. A function with a parse error left in it is reported on stderr.
+Other macros, such as `DOREPLIFETIME` and `GET_MEMBER_NAME_CHECKED`, compare as calls.
+
+With `--members`, each reflected class or struct body (`UCLASS`/`USTRUCT`/`UINTERFACE`, top-level only) becomes one extra candidate, compared only with other member blocks. A member is one `UPROPERTY` field: its specifiers as written, with argument values as markers (`Category="A"` matches `Category="B"`, `meta=(ClampMin=...)` keeps its keys), and its type and initializer by shape with names dropped. A block needs at least two reflected fields. The report names the two classes and their line ranges, which is the input for deciding they should be one shared `USTRUCT`. Test files (`*.spec.cpp`, `*Test.cpp`, `*Tests.cpp`, `Test/` and `Tests/` directories, `*Tests` modules) and the `Intermediate`, `Binaries`, `Saved`, `DerivedDataCache` and `ThirdParty` directories are skipped. A function with a parse error left in it is reported on stderr.
 
 Clojure reader conditionals keep the `:clj` branch, as dry4clj does. Syntax-quote is kept as a `syntax-quote` form rather than expanded.
 

@@ -33,15 +33,22 @@ def _keep(entry: Entry, min_lines: int, min_nodes: int) -> bool:
 
 
 def scan_files(
-    files: list[Path], root: Path, min_lines: int, min_nodes: int, jobs: int = 1
+    files: list[Path],
+    root: Path,
+    min_lines: int,
+    min_nodes: int,
+    jobs: int = 1,
+    members: bool = False,
 ) -> tuple[list[Entry], list[str]]:
     if jobs > 1 and len(files) >= _POOL_MIN_FILES:
         chunks = _chunks(files, jobs * 4)
-        work = partial(_scan_chunk, root=root, min_lines=min_lines, min_nodes=min_nodes)
+        work = partial(
+            _scan_chunk, root=root, min_lines=min_lines, min_nodes=min_nodes, members=members
+        )
         with ProcessPoolExecutor(max_workers=jobs) as pool:
             results = list(pool.map(work, chunks))
     else:
-        results = [_scan_chunk(files, root, min_lines, min_nodes)]
+        results = [_scan_chunk(files, root, min_lines, min_nodes, members)]
     entries = [entry for found, _, _ in results for entry in found]
     warnings = [warning for _, found, _ in results for warning in found]
     skipped_cpp = sum(skipped for _, _, skipped in results)
@@ -61,7 +68,7 @@ def _chunks(files: list[Path], count: int) -> list[list[Path]]:
 
 
 def _scan_chunk(
-    files: list[Path], root: Path, min_lines: int, min_nodes: int
+    files: list[Path], root: Path, min_lines: int, min_nodes: int, members: bool = False
 ) -> tuple[list[Entry], list[str], int]:
     entries: list[Entry] = []
     warnings: list[str] = []
@@ -73,7 +80,7 @@ def _scan_chunk(
         source = path.read_text(encoding="utf-8", errors="replace")
         file = display_path(path, root)
         try:
-            found, warning = entries_in_source(language, source, path.as_posix(), file)
+            found, warning = entries_in_source(language, source, path.as_posix(), file, members)
         except ImportError:
             skipped_cpp += 1  # C++ needs crapper's reader
             continue

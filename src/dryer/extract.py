@@ -6,12 +6,13 @@ signatures alone, and not callbacks nested inside another function. Rust
 functions inside `mod tests` are test code and are skipped. Swift also
 compares computed properties, a closure bound at file scope, and deinit.
 C++ compares the function definitions crapper's C++ reader finds, with the
-Unreal rules in `dryer.cpp`.
+Unreal rules in `dryer.cpp`. With `--members` it also compares reflected
+member blocks, as their own language (see `dryer.members`).
 """
 
 from __future__ import annotations
 
-from dryer import cpp
+from dryer import cpp, crapper_link, members
 from dryer.astnorm import normalize
 from dryer.clojure_read import is_candidate_form, max_line, normalize as normalize_clj
 from dryer.clojure_read import read_source
@@ -212,7 +213,9 @@ def _tree_entries(language: str, source: str, path: str, file: str) -> list[Entr
     return entries
 
 
-def _cpp_entries(source: str, path: str, file: str) -> tuple[list[Entry], str | None]:
+def _cpp_entries(
+    source: str, path: str, file: str, include_members: bool = False
+) -> tuple[list[Entry], str | None]:
     found, warning = cpp.definitions(source, path)
     entries = []
     for definition in found:
@@ -233,7 +236,27 @@ def _cpp_entries(source: str, path: str, file: str) -> tuple[list[Entry], str | 
                 fingerprints=fingerprints(normalized),
             )
         )
+    if include_members:
+        for block in _member_blocks(source, path, file):
+            nodes, block_prints = members.entry_parts(block)
+            entries.append(
+                Entry(
+                    language="cpp-members",
+                    file=file,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
+                    nodes=nodes,
+                    fingerprints=block_prints,
+                )
+            )
     return entries, warning
+
+
+def _member_blocks(source: str, path: str, file: str) -> list:
+    """Reflected class and struct bodies as candidates, in their own language `cpp-members`."""
+
+    parsed = crapper_link.ensure_crapper().languages.cpp.parse_file(source, path)
+    return members.member_blocks(parsed, file)
 
 
 def _clojure_entries(source: str, file: str) -> tuple[list[Entry], str | None]:
@@ -256,11 +279,13 @@ def _clojure_entries(source: str, file: str) -> tuple[list[Entry], str | None]:
     return entries, warning
 
 
-def entries_in_source(language: str, source: str, path: str, file: str) -> tuple[list[Entry], str | None]:
+def entries_in_source(
+    language: str, source: str, path: str, file: str, include_members: bool = False
+) -> tuple[list[Entry], str | None]:
     if language == "clojure":
         return _clojure_entries(source, file)
     if language == "cpp":
-        return _cpp_entries(source, path, file)
+        return _cpp_entries(source, path, file, include_members)
     if language not in _PICKERS:
         return [], None
     return _tree_entries(language, source, path, file), None
