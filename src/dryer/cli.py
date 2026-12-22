@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dryer.crapper_link import ensure_crapper
 from dryer.discover import SKIP_DIRS, TEST_DIRS, is_test_file, iter_source_files, language_of
 from dryer.report import format_text, render_edn, write_metrics
 from dryer.scan import find_duplicates, scan_files
@@ -186,6 +187,32 @@ def _git(root: Path, *args: str) -> bytes:
     return result.stdout
 
 
+_P4CONFIG_FILES = ("p4config.txt", ".p4config")
+
+
+def _is_perforce(root: Path) -> bool:
+    """Perforce markers in or above the root, or UBMODE_VCS forcing p4.
+
+    Git trees stay on git without importing crapper, so `--changed` keeps
+    working where crapper is not installed.
+    """
+
+    forced = os.environ.get("UBMODE_VCS", "").strip().lower()
+    if forced == "p4":
+        return True
+    if forced == "git":
+        return False
+    configured = os.environ.get("P4CONFIG", "").strip()
+    names = (configured,) if configured else _P4CONFIG_FILES
+    current = root.resolve()
+    while True:
+        if any((current / name).is_file() for name in names):
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
+
+
 def _changed_files(root: Path) -> list[Path]:
     """Added and modified files under `root`, as paths from the repo root.
 
@@ -193,6 +220,15 @@ def _changed_files(root: Path) -> list[Path]:
     deletion, is left out. A rename is the new file only.
     """
 
+    if _is_perforce(root):
+        try:
+            vcs = ensure_crapper().vcs
+        except ImportError as exc:
+            raise GitStatusError(1, f"Perforce change detection needs crapper: {exc}") from None
+        try:
+            return vcs.p4_changed_files(root)
+        except vcs.P4Error as exc:
+            raise GitStatusError(exc.code, str(exc)) from None
     toplevel = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).strip())
     status = _git(
         root,
@@ -314,5 +350,15 @@ def run(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _tolerate_console_encoding() -> None:
+    """A Windows console is often cp1252. Replace what it cannot show instead of crashing."""
+
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def main(argv: list[str] | None = None) -> None:
+    _tolerate_console_encoding()
     sys.exit(run(argv))
