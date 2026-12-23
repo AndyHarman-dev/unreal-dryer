@@ -48,7 +48,9 @@ Options:
   -s, --source-root <path>      Walk this tree instead of the project root.
                                 May be repeated.
   --changed                     Compare added and modified source files from
-                                git status, or Perforce in a p4 workspace.
+                                the nearest VCS (Git or Perforce), including
+                                edits inside nested Git repos and submodules.
+                                Exit 4 when it selects none: nothing ran.
   --include-tests               Compare test files and test directories too.
   --members                     C++: also compare the UPROPERTY bundles of
                                 UCLASS/USTRUCT bodies, as their own kind of
@@ -94,6 +96,7 @@ Exit codes:
   0  the report was written
   1  usage error, or .ubmode/unreal.toml cannot be used
   2  unknown output format
+  4  --changed selected no source file; nothing was compared
 """
 
 
@@ -225,14 +228,13 @@ def _git(root: Path, *args: str) -> bytes:
 
 
 _P4CONFIG_FILES = ("p4config.txt", ".p4config")
+# `--changed` could not select what changed, so nothing was compared. The
+# same status as crapper.vcs.NOT_INSPECTED; kept here for runs without crapper.
+NOT_INSPECTED = 4
 
 
 def _is_perforce(root: Path) -> bool:
-    """Perforce markers in or above the root, or UBMODE_VCS forcing p4.
-
-    Git trees stay on git without importing crapper, so `--changed` keeps
-    working where crapper is not installed.
-    """
+    """Recognize Perforce when crapper is missing, to give a dependency error."""
 
     forced = os.environ.get("UBMODE_VCS", "").strip().lower()
     if forced == "p4":
@@ -245,7 +247,7 @@ def _is_perforce(root: Path) -> bool:
     while True:
         if any((current / name).is_file() for name in names):
             return True
-        if current.parent == current:
+        if (current / ".git").exists() or current.parent == current:
             return False
         current = current.parent
 
@@ -254,19 +256,32 @@ def _changed_files(root: Path) -> list[Path]:
     """Added and modified files under `root`, as paths from the repo root.
 
     `-z` keeps spaces and non-ASCII names intact. A missing path, including a
-    deletion, is left out. A rename is the new file only.
+    deletion, is left out. A rename is the new file only. Without a current
+    crapper, fall back to dryer's own Git listing.
     """
 
-    if _is_perforce(root):
-        try:
-            vcs = ensure_crapper().vcs
-        except ImportError as exc:
+    try:
+        vcs = ensure_crapper().vcs
+    except ImportError as exc:
+        if _is_perforce(root):
             raise GitStatusError(1, f"Perforce change detection needs crapper: {exc}") from None
-        try:
-            return vcs.p4_changed_files(root)
-        except vcs.P4Error as exc:
-            raise GitStatusError(exc.code, str(exc)) from None
-    toplevel = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).strip())
+    else:
+        if hasattr(vcs, "changed_files"):
+            try:
+                return vcs.changed_files(root, skip_dirs=SKIP_DIRS | unreal_skip_dirs())
+            except vcs.VcsError as exc:
+                raise GitStatusError(exc.code, str(exc)) from None
+        if _is_perforce(root):
+            raise GitStatusError(
+                1,
+                "Perforce change detection needs a newer crapper: update crapper, or pass "
+                "the files explicitly instead of --changed.",
+            )
+    return _git_changed_files(root)
+
+
+def _git_changed_files(root: Path) -> list[Path]:
+    toplevel = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel").removesuffix(b"\n")))
     status = _git(
         root,
         "status",
@@ -279,13 +294,19 @@ def _changed_files(root: Path) -> list[Path]:
     )
     root_resolved = root.resolve()
     found: list[Path] = []
+    skip_dirs = SKIP_DIRS | unreal_skip_dirs()
     for entry in status.split(b"\0"):
         if len(entry) <= 3:
             continue
-        path = (toplevel / os.fsdecode(entry[3:])).resolve()
-        if not path.is_file() or not path.is_relative_to(root_resolved):
+        candidate = toplevel / os.fsdecode(entry[3:])
+        path = candidate.resolve()
+        if path == root_resolved or not path.is_relative_to(root_resolved):
             continue
-        found.append(path)
+        if path.is_file():
+            found.append(path)
+        elif not candidate.is_symlink() and (path / ".git").exists():
+            if skip_dirs.isdisjoint(path.relative_to(root_resolved).parts):
+                found.extend(_git_changed_files(path))
     return found
 
 
@@ -389,6 +410,13 @@ def run(argv: list[str] | None = None) -> int:
         print(exc.message, file=sys.stderr)
         return exc.code
     if not files:
+        if options.changed:
+            print(
+                "--changed selected no source files, so no duplication scan ran. "
+                "Test files count only with --include-tests.",
+                file=sys.stderr,
+            )
+            return NOT_INSPECTED
         print("No source files to analyze.")
         return 0
     config_error = _check_config(files)

@@ -210,6 +210,65 @@ def test_changed_files_reads_real_status(tmp_path):
     assert (tmp_path / "src/old.py").resolve() not in found
 
 
+def _nested_repo(tmp_path: Path) -> Path:
+    _init_repo(tmp_path)
+    nested = tmp_path / "Plugins" / "Nested"
+    nested.mkdir(parents=True)
+    _init_repo(nested)
+    write_source(nested, "src/edited.py", "x = 1\n")
+    return nested
+
+
+def test_changed_includes_a_nested_git_repositorys_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("UBMODE_VCS", "git")
+    nested = _nested_repo(tmp_path)
+    write_source(tmp_path, "src/outer.py", "x = 1\n")
+    chosen = select_files(parse_args(["--root", str(tmp_path), "--changed"]))
+    assert sorted(chosen) == sorted([(nested / "src/edited.py").resolve(), (tmp_path / "src/outer.py").resolve()])
+
+
+def test_changed_without_crapper_includes_a_nested_repository(tmp_path, monkeypatch):
+    monkeypatch.setenv("UBMODE_VCS", "git")
+    nested = _nested_repo(tmp_path)
+
+    def missing():
+        raise ImportError("crapper is not installed")
+
+    monkeypatch.setattr("dryer.cli.ensure_crapper", missing)
+    assert _changed_files(tmp_path) == [(nested / "src/edited.py").resolve()]
+
+
+def test_changed_with_an_older_crapper_uses_dryers_own_git_listing(tmp_path, monkeypatch):
+    """A crapper from before vcs.changed_files must not crash dryer --changed."""
+
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("UBMODE_VCS", "git")
+    nested = _nested_repo(tmp_path)
+    monkeypatch.setattr("dryer.cli.ensure_crapper", lambda: SimpleNamespace(vcs=SimpleNamespace()))
+    assert _changed_files(tmp_path) == [(nested / "src/edited.py").resolve()]
+
+
+def test_perforce_with_an_older_crapper_asks_for_an_update(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("UBMODE_VCS", "p4")
+    monkeypatch.setattr("dryer.cli.ensure_crapper", lambda: SimpleNamespace(vcs=SimpleNamespace()))
+    with pytest.raises(GitStatusError, match="update crapper"):
+        _changed_files(tmp_path)
+
+
+def test_changed_with_no_eligible_git_source_reports_no_scan(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("UBMODE_VCS", "git")
+    _init_repo(tmp_path)
+    write_source(tmp_path, "README.md", "not source\n")
+    assert run(["--root", str(tmp_path), "--changed"]) == 4
+    captured = capsys.readouterr()
+    assert "no duplication scan ran" in captured.err
+    assert "No duplicate candidates" not in captured.out
+    assert not (tmp_path / ".metrics/dry.edn").exists()
+
+
 def test_changed_files_reports_git_failure(tmp_path, capsys):
     with pytest.raises(GitStatusError) as caught:
         _changed_files(tmp_path)

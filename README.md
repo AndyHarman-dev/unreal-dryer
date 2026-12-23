@@ -61,13 +61,23 @@ The first run creates `.venv` and installs the tool. From a project root it walk
 
 ```bash
 ./dryer src/demo src/ui          # these files and trees
-./dryer --changed                # git additions and edits
+./dryer --changed                # additions and edits (Git or Perforce)
 ./dryer billing                  # path fragment
 ./dryer --threshold 0.9 src
 ./dryer --edn --min-lines 3 src
 ./dryer --include-tests Source   # test files too
 ./dryer --members Source          # also UPROPERTY bundles (see below)
 ```
+
+`--changed` asks the version control system nearest the root: a `.git` in or
+above it, or a Perforce config file, whichever is closer. A Git repository
+nested inside the root, such as a plugin with its own `.git` or a submodule,
+shows up in the outer status as one directory, so dryer asks that repository
+for its own edits too; nested repositories under skipped directories
+(`ThirdParty/`, build output) are not read. When
+`--changed` selects no source file, the run also exits 4 and says on stderr
+that no scan ran, so an empty selection never reads as a pass. Test files
+count only with `--include-tests`.
 
 ```text
 --threshold N    Minimum structural similarity score, default 0.82
